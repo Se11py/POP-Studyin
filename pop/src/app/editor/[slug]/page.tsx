@@ -1,24 +1,17 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
-import Logo from "@/components/Logo";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useUser, UserButton } from "@clerk/nextjs";
-import { motion, AnimatePresence } from "framer-motion";
+import { useUser } from "@clerk/nextjs";
+import EditorShell from "../EditorShell";
 import {
-  ArrowLeft, Edit3, Eye, CheckCircle2, Bold, Italic, Underline as UnderlineIcon,
-  Strikethrough, List, ListOrdered, Lightbulb, ExternalLink, FileCheck, Check, Star, Users, Clock,
-  ChevronRight, Paperclip, File, Video, Link2, Database
+  ExternalLink,
+  FileCheck, ChevronRight, Paperclip, File, Video, Link2, Database
 } from "lucide-react";
-import {
-  INITIAL_DOCUMENTS,
-  SUBJECT_COURSES,
-  getSubjectBadge,
-  getSubjectIconComponent,
-  type SyllabusResource,
-} from "../data";
+import { INITIAL_DOCUMENTS, SUBJECT_COURSES, type SyllabusResource } from "../data";
 import posthog from "posthog-js";
+import NoteEditor from "../NoteEditor";
 
 const posthogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN && process.env.NEXT_PUBLIC_POSTHOG_HOST,
@@ -46,6 +39,8 @@ export default function SubjectWorkbenchPage() {
 
   const [selectedDocId, setSelectedDocId] = useState<string>(documents[0]?.id || "");
   const [activeTab, setActiveTab] = useState<"read" | "compare" | "edit">("read");
+  const [noteQuery, setNoteQuery] = useState("");
+  const dirtyRef = useRef(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [expandedResourceIds, setExpandedResourceIds] = useState<Set<string>>(new Set());
 
@@ -61,7 +56,17 @@ export default function SubjectWorkbenchPage() {
     });
   };
 
+  /** Edits in the Edit tab are lost when you leave it, so ask first. */
+  const okToLeave = () => !dirtyRef.current || window.confirm("You have unsaved edits in this note. Leave without saving?");
+  const goTab = (tab: "read" | "compare" | "edit") => {
+    if (tab !== activeTab && !okToLeave()) return;
+    dirtyRef.current = false;
+    setActiveTab(tab);
+  };
+
   const handleSelectDoc = (doc: (typeof documents)[number]) => {
+    if (doc.id !== selectedDocId && !okToLeave()) return;
+    dirtyRef.current = false;
     setSelectedDocId(doc.id);
     if (doc.resources && doc.resources.length > 0) {
       setExpandedResourceIds((prev) => new Set(prev).add(doc.id));
@@ -70,18 +75,43 @@ export default function SubjectWorkbenchPage() {
     setActiveTab((prev) => (prev === "compare" && !doc.pendingDraft ? "read" : prev));
   };
 
-  const editorRef = useRef<HTMLDivElement>(null);
-  const [editorContent, setEditorContent] = useState<string>("");
+  // The queue links here with ?doc=<id>
+  React.useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("doc");
+    const doc = id ? documents.find((d) => d.id === id) : undefined;
+    if (!doc) return;
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    const t = setTimeout(() => {
+      setSelectedDocId(doc.id);
+      if (tab === "edit") setActiveTab("edit");
+      else if (tab === "compare" && doc.pendingDraft) setActiveTab("compare");
+      else if (!tab && doc.pendingDraft) setActiveTab("compare");
+    }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
 
   const currentDoc = useMemo(() => {
     return documents.find((doc) => doc.id === selectedDocId) || documents[0];
   }, [documents, selectedDocId]);
 
+  // Keep the address bar in step so refresh, back and shared links land on the same note and tab
   React.useEffect(() => {
-    if (currentDoc) {
-      setEditorContent(currentDoc.draftHtml || currentDoc.publishedHtml);
-    }
+    if (!currentDoc) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("doc", currentDoc.id);
+    url.searchParams.set("tab", activeTab);
+    window.history.replaceState(null, "", url);
   }, [currentDoc, activeTab]);
+
+  const visibleDocs = useMemo(() => {
+    const q = noteQuery.trim().toLowerCase();
+    return q ? documents.filter((d) => d.title.toLowerCase().includes(q) || d.code.toLowerCase().includes(q)) : documents;
+  }, [documents, noteQuery]);
+  const docIndex = currentDoc ? documents.findIndex((d) => d.id === currentDoc.id) : -1;
+  const prevDoc = docIndex > 0 ? documents[docIndex - 1] : null;
+  const nextDoc = docIndex >= 0 && docIndex < documents.length - 1 ? documents[docIndex + 1] : null;
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -110,544 +140,164 @@ export default function SubjectWorkbenchPage() {
         subject: currentDoc.subject,
       });
     }
-    showToast("✅ Revision note changes approved & synced live!");
+    showToast("Draft approved. It stays in this tab only: nothing is written to the notes or Notion yet.");
     setActiveTab("read");
-  };
-
-  const handleSaveEditor = () => {
-    if (!editorRef.current || !currentDoc) return;
-    const updatedHtml = editorRef.current.innerHTML;
-    setDocuments((prev) =>
-      prev.map((doc) => {
-        if (doc.id === currentDoc.id) {
-          return {
-            ...doc,
-            publishedHtml: updatedHtml,
-            lastEditedAt: "Just now"
-          };
-        }
-        return doc;
-      })
-    );
-    if (posthogConfigured) {
-      posthog.capture("editor_note_saved", {
-        subject: currentDoc.subject,
-      });
-    }
-    showToast("💾 Content updates saved successfully!");
-  };
-
-  const execFormat = (cmd: string, val: string | undefined = undefined) => {
-    document.execCommand(cmd, false, val);
-  };
-
-  const insertExaminerInsight = () => {
-    const calloutHtml = `
-      <div class="my-6 p-5 bg-blue-50/80 border-l-4 border-[#0056D2] rounded-r-lg shadow-xs my-4">
-        <strong class="text-[#0056D2] text-sm font-bold block mb-1">💡 Examiner Mark Scheme Insight:</strong>
-        <span class="text-blue-950 text-sm leading-relaxed">Insert specific Cambridge mark scheme tip or common student error warning here...</span>
-      </div><p></p>
-    `;
-    execFormat("insertHTML", calloutHtml);
   };
 
   if (!course) {
     return (
-      <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center px-6">
-        <div className="text-center space-y-4 max-w-sm">
-          <h1 className="text-xl font-bold text-gray-900">Subject workspace not found</h1>
-          <p className="text-sm text-gray-500">
-            We couldn&apos;t find a subject workspace for &ldquo;{slug}&rdquo;.
-          </p>
-          <Link
-            href="/editor"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#0056D2] hover:bg-[#00419E] text-white text-sm font-bold rounded shadow-xs"
-          >
-            <ArrowLeft size={15} />
-            <span>Back to Subject Directory</span>
-          </Link>
-        </div>
-      </div>
+      <EditorShell>
+        <h1 className="mt-[clamp(20px,4vh,44px)] text-[clamp(36px,4vw,64px)] font-bold leading-none tracking-[-0.04em]">Subject not found.</h1>
+        <div className="mt-2 border-t-[4px] border-[#111]" />
+        <p className="py-5 text-[#4a4a44]">There is no workspace called &ldquo;{slug}&rdquo;.</p>
+        <Link href="/editor" className="inline-flex h-10 items-center bg-[#111] px-6 text-sm font-bold text-white hover:bg-[#1c3bff]">← Back to the queue</Link>
+      </EditorShell>
     );
   }
 
   const pendingCount = documents.filter((d) => d.status === "pending_proofread").length;
-  const avgRating = documents.length > 0
-    ? (documents.reduce((sum, d) => sum + d.rating, 0) / documents.length).toFixed(1)
-    : "—";
   const totalMinutes = documents.reduce((sum, d) => sum + d.estimatedMinutes, 0);
-  const totalStudents = documents.reduce((sum, d) => sum + d.enrolledStudents, 0);
+  const lbl = "text-[11px] font-bold uppercase tracking-wide text-[#8d8978]";
+  const tabCls = (on: boolean) => `border-b-2 pb-2 pt-3 text-[15px] font-bold transition-colors ${on ? "border-[#111] text-[#111]" : "border-transparent text-[#a9a493] hover:text-[#111]"}`;
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-gray-900 font-sans selection:bg-blue-100 selection:text-[#0056D2] flex flex-col">
+    <EditorShell crumbs={[{ label: course.title }]}>
+      {toastMessage && (
+        <div role="status" className="fixed bottom-5 left-5 z-50 max-w-[min(92vw,460px)] bg-[#111] px-5 py-3 text-sm font-bold text-white">{toastMessage}</div>
+      )}
 
-      {/* Toast Notification */}
-      <AnimatePresence>
-        {toastMessage && (
-          <motion.div
-            initial={{ opacity: 0, y: -20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className="fixed top-6 right-6 z-50 bg-[#0056D2] text-white px-6 py-3.5 rounded-md shadow-2xl border border-blue-400/30 flex items-center gap-3 text-xs font-semibold tracking-wide"
-          >
-            <CheckCircle2 size={18} className="text-blue-200 shrink-0" />
-            <span>{toastMessage}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <h1 className="mt-[clamp(16px,3vh,32px)] text-[clamp(34px,3.8vw,64px)] font-bold leading-none tracking-[-0.04em]">{course.title}</h1>
+      <div className="mt-2 border-t-[4px] border-[#111]" />
+      <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1" role="group" aria-label="Switch subject">
+        <Link href="/editor" className="text-sm font-bold text-[#1c3bff] underline underline-offset-4">← All subjects and queue</Link>
+        {SUBJECT_COURSES.filter((c) => c.slug !== course.slug).map((c) => (
+          <Link key={c.slug} href={`/editor/${c.slug}`} onClick={(e) => { if (!okToLeave()) e.preventDefault(); }} className="text-sm font-bold text-[#4a4a44] hover:text-[#111]">{c.subject}</Link>
+        ))}
+      </div>
+      <p className="pt-3 text-sm font-bold tabular-nums">
+        {documents.length} notes · {totalMinutes} min of reading · {pendingCount ? <span className="text-[#1c3bff]">{pendingCount} to review</span> : "all proofread"}
+        <span className="font-normal text-[#4a4a44]"> · Sample documents; changes last until you close this tab.</span>
+      </p>
 
-      {/* Header Navigation */}
-      <header className="sticky top-0 z-40 bg-white border-b border-gray-200 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
-            <Link href="/editor" className="flex items-center">
-              <Logo variant="black" className="h-10 w-auto" priority />
-            </Link>
-
-            <Link
-              href="/editor"
-              className="hidden md:flex items-center gap-1.5 text-xs font-bold text-gray-500 hover:text-[#0056D2] transition-colors pl-6 border-l border-gray-200"
-            >
-              <ArrowLeft size={14} />
-              <span>Subject Directory</span>
-            </Link>
-          </div>
-
-          <UserButton />
-        </div>
-      </header>
-
-      {/* Main Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-
-        {/* Subject Banner */}
-        <div className="bg-gradient-to-r from-[#003B93] via-[#0056D2] to-[#0070F3] rounded-xl p-6 text-white shadow-md relative overflow-hidden">
-          <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="space-y-2">
-              <span className="inline-flex items-center gap-2 px-3 py-1 bg-white/10 backdrop-blur-md rounded-full text-xs font-medium text-blue-100 border border-white/20">
-                {course.code}
-              </span>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                {course.title}
-              </h1>
-              <p className="text-xs sm:text-sm text-blue-100 max-w-2xl leading-relaxed">
-                {course.description}
-              </p>
-              <a
-                href={course.notionUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-blue-100 hover:text-white font-semibold pt-1"
-              >
-                <ExternalLink size={13} />
-                <span>Open subject page in Notion</span>
-              </a>
-            </div>
-
-            {/* Quick Metrics */}
-            <div className="grid grid-cols-5 gap-3 shrink-0 bg-white/10 backdrop-blur-md p-3.5 rounded-lg border border-white/20">
-              <div className="text-center px-2 border-r border-white/20">
-                <div className="text-xl font-black text-white">{documents.length}</div>
-                <div className="text-[10px] text-blue-200 uppercase font-semibold">Modules</div>
-              </div>
-              <div className="text-center px-2 border-r border-white/20">
-                <div className="text-xl font-black text-amber-300">{pendingCount}</div>
-                <div className="text-[10px] text-blue-200 uppercase font-semibold">Pending</div>
-              </div>
-              <div className="text-center px-2 border-r border-white/20">
-                <div className="text-xl font-black text-white flex items-center justify-center gap-1">
-                  <Star size={14} className="text-amber-300 fill-amber-300" />
-                  {avgRating}
-                </div>
-                <div className="text-[10px] text-blue-200 uppercase font-semibold">Rating</div>
-              </div>
-              <div className="text-center px-2 border-r border-white/20">
-                <div className="text-xl font-black text-white flex items-center justify-center gap-1">
-                  <Clock size={14} className="text-blue-200" />
-                  {totalMinutes}
-                </div>
-                <div className="text-[10px] text-blue-200 uppercase font-semibold">Minutes</div>
-              </div>
-              <div className="text-center px-2">
-                <div className="text-xl font-black text-white flex items-center justify-center gap-1">
-                  <Users size={14} className="text-blue-200" />
-                  {totalStudents.toLocaleString()}
-                </div>
-                <div className="text-[10px] text-blue-200 uppercase font-semibold">Students</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Syllabus Workbench & Side-by-Side Editor */}
-        {currentDoc ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-
-            {/* Left Sidebar: Document List */}
-            <div className="lg:col-span-4 bg-white border border-gray-200 rounded-xl p-4 shadow-xs space-y-3">
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <span className="text-xs font-bold text-gray-900 uppercase tracking-wider">
-                  Syllabus Notes ({documents.length})
-                </span>
-              </div>
-
-              <div className="space-y-0.5 max-h-[700px] overflow-y-auto pr-1">
-                {documents.map((doc) => {
-                  const isSelected = doc.id === currentDoc.id;
-                  const hasResources = !!doc.resources && doc.resources.length > 0;
-                  const isExpanded = expandedResourceIds.has(doc.id);
-
-                  return (
-                    <div key={doc.id}>
-                      {/* Topic row */}
-                      <div
-                        onClick={() => handleSelectDoc(doc)}
-                        className={`group flex items-start gap-1.5 rounded-lg px-2 py-2 cursor-pointer transition-colors ${
-                          isSelected ? "bg-blue-50" : "hover:bg-gray-50"
-                        }`}
-                      >
-                        {/* Disclosure triangle — only topics with nested resources get one */}
-                        {hasResources ? (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleResourceExpand(doc.id);
-                            }}
-                            className="mt-0.5 shrink-0 p-0.5 rounded text-gray-400 hover:bg-gray-200/70 hover:text-gray-600 transition-colors"
-                          >
-                            <ChevronRight
-                              size={13}
-                              className={`transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                            />
-                          </button>
-                        ) : (
-                          <span className="w-[18px] shrink-0" />
-                        )}
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <h4 className={`text-xs font-bold leading-snug truncate ${isSelected ? "text-[#0056D2]" : "text-gray-900"}`}>
-                              {doc.title}
-                            </h4>
-                            {doc.status === "pending_proofread" && (
-                              <span
-                                title="Needs proofreading"
-                                className="shrink-0 w-1.5 h-1.5 rounded-full bg-amber-500"
-                              />
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[10px] text-gray-400 mt-0.5">
-                            <span>{doc.level}</span>
-                            <span>·</span>
-                            <span>{doc.lastEditedAt}</span>
-                            {hasResources && (
-                              <>
-                                <span>·</span>
-                                <span className="inline-flex items-center gap-0.5">
-                                  <Paperclip size={9} />
-                                  {doc.resources!.length}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Nested resources — indented like a sub-page tree */}
-                      {hasResources && isExpanded && (
-                        <div className="ml-[27px] pl-3 border-l border-gray-200 my-0.5 space-y-0.5">
-                          {doc.resources!.map((resource) => {
-                            const ResourceIcon = getResourceIcon(resource.type);
-                            return (
-                              <a
-                                key={resource.id}
-                                href={resource.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="group/resource flex items-center gap-1.5 rounded px-1.5 py-1 text-[11px] text-gray-600 hover:bg-gray-50 hover:text-[#0056D2] transition-colors"
-                              >
-                                <ResourceIcon size={12} className="shrink-0 text-gray-400 group-hover/resource:text-[#0056D2]" />
-                                <span className="truncate flex-1">{resource.title}</span>
-                                <ExternalLink size={10} className="shrink-0 text-gray-300 opacity-0 group-hover/resource:opacity-100 transition-opacity" />
-                              </a>
-                            );
-                          })}
-                        </div>
-                      )}
+      {currentDoc ? (
+        <div className="mt-5 grid items-start gap-x-10 gap-y-6 lg:grid-cols-[minmax(260px,340px)_1fr]">
+          {/* Note list */}
+          <nav aria-label="Syllabus notes" className="lg:sticky lg:top-4">
+            <h2 className="border-b-2 border-[#111] pb-1.5 text-[11px] font-bold uppercase tracking-wide text-[#1c3bff]">Notes ({documents.length})</h2>
+            {documents.length > 6 && (
+              <input value={noteQuery} onChange={(e) => setNoteQuery(e.target.value)} placeholder="Find a note" aria-label="Find a note" className="mt-2 w-full border-b border-[#111] bg-transparent py-1.5 text-sm outline-none placeholder:text-[#8d8978]" />
+            )}
+            <div className="max-h-[70vh] overflow-y-auto">
+              {visibleDocs.length === 0 && <p className="py-3 text-sm text-[#4a4a44]">No note matches.</p>}
+              {visibleDocs.map((doc) => {
+                const isSelected = doc.id === currentDoc.id;
+                const hasResources = !!doc.resources && doc.resources.length > 0;
+                const isExpanded = expandedResourceIds.has(doc.id);
+                return (
+                  <div key={doc.id} className="border-b border-[#d9d4c4]">
+                    <div className={`flex items-start gap-1 ${isSelected ? "bg-[#ece8da]" : ""}`}>
+                      {hasResources ? (
+                        <button onClick={() => toggleResourceExpand(doc.id)} aria-expanded={isExpanded} aria-label={`${isExpanded ? "Hide" : "Show"} resources for ${doc.title}`} className="mt-2.5 shrink-0 p-1 text-[#8d8978] hover:text-[#111]">
+                          <ChevronRight size={14} className={`transition-transform ${isExpanded ? "rotate-90" : ""}`} />
+                        </button>
+                      ) : <span className="w-[26px] shrink-0" />}
+                      <button onClick={() => handleSelectDoc(doc)} aria-current={isSelected ? "true" : undefined} className="min-w-0 flex-1 py-2.5 pr-2 text-left">
+                        <span className={`block text-[15px] leading-snug ${isSelected ? "font-bold" : "font-medium"}`}>{doc.title}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[#4a4a44]">
+                          {doc.status === "pending_proofread" && <b className="text-[#1c3bff]">To review</b>}
+                          <span>{doc.level}</span>
+                          <span>{doc.lastEditedAt}</span>
+                          {hasResources && <span className="inline-flex items-center gap-0.5"><Paperclip size={10} />{doc.resources!.length}</span>}
+                        </span>
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Right Panel: Document Viewer / Proofreading Workspace */}
-            <div className="lg:col-span-8 bg-white border border-gray-200 rounded-xl shadow-xs overflow-hidden flex flex-col">
-
-              {/* Document Header */}
-              <div className="p-6 border-b border-gray-200 bg-gray-50/50 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className={`px-3 py-1 rounded text-xs font-bold ${getSubjectBadge(currentDoc.subject)} flex items-center gap-1.5`}>
-                      {React.createElement(getSubjectIconComponent(currentDoc.subject), { size: 14 })}
-                      {currentDoc.subject} ({currentDoc.code})
-                    </span>
-                    <span className="px-2.5 py-1 bg-gray-100 text-gray-700 rounded text-xs font-medium">
-                      {currentDoc.level}
-                    </span>
+                    {hasResources && isExpanded && (
+                      <div className="mb-2 ml-[30px] border-l border-[#d9d4c4] pl-3">
+                        {doc.resources!.map((resource) => {
+                          const Icon = getResourceIcon(resource.type);
+                          return (
+                            <a key={resource.id} href={resource.url} target="_blank" rel="noopener noreferrer" className="group/r flex items-center gap-2 py-1.5 text-[13px] text-[#4a4a44] hover:text-[#1c3bff]">
+                              <Icon size={13} className="shrink-0" aria-hidden />
+                              <span className="flex-1 truncate">{resource.title}</span>
+                              <ExternalLink size={11} className="shrink-0 opacity-0 group-hover/r:opacity-100" aria-hidden />
+                              <span className="sr-only">(opens in a new tab)</span>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
+                );
+              })}
+            </div>
+          </nav>
 
-                  <a
-                    href={currentDoc.externalUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs text-[#0056D2] font-semibold hover:underline"
-                  >
-                    <ExternalLink size={13} />
-                    <span>View Notion Original Page</span>
-                  </a>
-                </div>
+          {/* Document */}
+          <section aria-label={currentDoc.title} className="min-w-0">
+            <p className={lbl}>{currentDoc.subject} · {currentDoc.level} · {currentDoc.estimatedMinutes} min</p>
+            <div className="mt-1 flex flex-wrap items-start justify-between gap-x-8 gap-y-2">
+              <h2 className="text-[clamp(26px,2.6vw,42px)] font-bold leading-[1.05] tracking-[-0.03em]">{currentDoc.title}</h2>
+              <a href={currentDoc.externalUrl} target="_blank" rel="noopener noreferrer" className="shrink-0 pt-2 text-sm font-bold text-[#1c3bff] underline underline-offset-4">Open the Notion page<span className="sr-only"> (opens in a new tab)</span> ↗</a>
+            </div>
+            <p className="mt-1 text-sm text-[#4a4a44]">{currentDoc.authorSchool} · last edited by <b className="text-[#111]">{currentDoc.lastEditedBy}</b>, {currentDoc.lastEditedAt}</p>
 
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
-                    {currentDoc.title}
-                  </h2>
-                  <p className="text-xs text-gray-500 mt-1 flex items-center gap-3">
-                    <span>Author School: <strong>{currentDoc.authorSchool}</strong></span>
-                    <span>•</span>
-                    <span>Last edited by <strong>{currentDoc.lastEditedBy}</strong> ({currentDoc.lastEditedAt})</span>
-                  </p>
-                </div>
-              </div>
-
-              {/* Workflow Tabs: Live | Compare Draft (only when relevant) | Edit */}
-              <div className="flex items-center justify-between gap-3 px-6 border-b border-gray-200 bg-white">
-                <div className="flex items-center gap-5">
-                  <button
-                    onClick={() => setActiveTab("read")}
-                    className={`relative flex items-center gap-1.5 py-3.5 text-xs font-bold transition-colors ${
-                      activeTab === "read" ? "text-[#0056D2]" : "text-gray-500 hover:text-gray-800"
-                    }`}
-                  >
-                    <Eye size={14} />
-                    <span>Live View</span>
-                    {activeTab === "read" && (
-                      <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-[#0056D2]" />
-                    )}
-                  </button>
-
-                  {currentDoc.pendingDraft && (
-                    <button
-                      onClick={() => setActiveTab("compare")}
-                      className={`relative flex items-center gap-1.5 py-3.5 text-xs font-bold transition-colors ${
-                        activeTab === "compare" ? "text-[#0056D2]" : "text-gray-500 hover:text-gray-800"
-                      }`}
-                    >
-                      <FileCheck size={14} />
-                      <span>Compare Draft</span>
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      {activeTab === "compare" && (
-                        <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-[#0056D2]" />
-                      )}
-                    </button>
-                  )}
-
-                  <button
-                    onClick={() => setActiveTab("edit")}
-                    className={`relative flex items-center gap-1.5 py-3.5 text-xs font-bold transition-colors ${
-                      activeTab === "edit" ? "text-[#0056D2]" : "text-gray-500 hover:text-gray-800"
-                    }`}
-                  >
-                    <Edit3 size={14} />
-                    <span>Edit</span>
-                    {activeTab === "edit" && (
-                      <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-[#0056D2]" />
-                    )}
-                  </button>
-                </div>
-
+            <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-b border-[#111]" role="tablist">
+              <div className="flex gap-6">
+                <button role="tab" aria-selected={activeTab === "read"} onClick={() => goTab("read")} className={tabCls(activeTab === "read")}>Live</button>
                 {currentDoc.pendingDraft && (
-                  <button
-                    onClick={() => handleApproveDraft(currentDoc.id)}
-                    className="shrink-0 my-2 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded shadow-xs flex items-center gap-1.5 transition-colors"
-                  >
-                    <Check size={14} />
-                    <span>Approve & Sync Live</span>
+                  <button role="tab" aria-selected={activeTab === "compare"} onClick={() => goTab("compare")} className={tabCls(activeTab === "compare")}>
+                    Compare draft <span className="ml-1 text-[#1c3bff]">●</span>
                   </button>
                 )}
+                <button role="tab" aria-selected={activeTab === "edit"} onClick={() => goTab("edit")} className={tabCls(activeTab === "edit")}>Edit</button>
               </div>
-
-              {/* Tab 1: Read Published Content */}
-              {activeTab === "read" && (
-                <div className="p-6 sm:p-8 space-y-6 max-h-[600px] overflow-y-auto">
-                  <div
-                    className="prose prose-blue max-w-none text-gray-800 text-sm leading-relaxed"
-                    dangerouslySetInnerHTML={{ __html: currentDoc.publishedHtml }}
-                  />
-                </div>
+              {currentDoc.pendingDraft && (
+                <button onClick={() => handleApproveDraft(currentDoc.id)} className="mb-2 h-10 bg-[#1c3bff] px-6 text-sm font-bold text-white hover:bg-[#111]">Approve draft</button>
               )}
-
-              {/* Tab 2: Side-by-Side Compare Draft vs Original */}
-              {activeTab === "compare" && (
-                <div className="p-6 space-y-6 max-h-[600px] overflow-y-auto bg-gray-50">
-                  {currentDoc.pendingDraft ? (
-                    <div className="space-y-4">
-                      {/* Draft Author Alert Banner */}
-                      <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg flex items-start justify-between gap-4">
-                        <div className="space-y-1">
-                          <span className="text-xs font-bold text-amber-900 uppercase tracking-wider block">
-                            Pending Proofread Draft by {currentDoc.pendingDraft.author} ({currentDoc.pendingDraft.authorSchool})
-                          </span>
-                          <p className="text-xs text-amber-900">
-                            <strong>Summary of updates:</strong> &ldquo;{currentDoc.pendingDraft.summary}&rdquo;
-                          </p>
-                        </div>
-
-                        <button
-                          onClick={() => handleApproveDraft(currentDoc.id)}
-                          className="px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold rounded shrink-0"
-                        >
-                          Approve Changes
-                        </button>
-                      </div>
-
-                      {/* Side by side columns */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="bg-white p-5 rounded-lg border border-gray-200 space-y-3">
-                          <div className="flex items-center justify-between pb-2 border-b border-gray-200">
-                            <span className="text-xs font-bold text-gray-500 uppercase">Live Published Version</span>
-                            <span className="text-[10px] text-gray-400">Current</span>
-                          </div>
-                          <div
-                            className="prose prose-sm text-xs leading-relaxed text-gray-700"
-                            dangerouslySetInnerHTML={{ __html: currentDoc.publishedHtml }}
-                          />
-                        </div>
-
-                        <div className="bg-white p-5 rounded-lg border border-amber-300 ring-2 ring-amber-500/10 space-y-3">
-                          <div className="flex items-center justify-between pb-2 border-b border-amber-200">
-                            <span className="text-xs font-bold text-amber-800 uppercase">Submitted Student Draft</span>
-                            <span className="text-[10px] text-amber-700 font-bold bg-amber-100 px-2 py-0.5 rounded">
-                              Proposed
-                            </span>
-                          </div>
-                          <div
-                            className="prose prose-sm text-xs leading-relaxed text-gray-800"
-                            dangerouslySetInnerHTML={{ __html: currentDoc.draftHtml || currentDoc.publishedHtml }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-center py-12 space-y-2">
-                      <CheckCircle2 size={36} className="text-emerald-500 mx-auto" />
-                      <h3 className="text-base font-bold text-gray-800">No Pending Drafts</h3>
-                      <p className="text-xs text-gray-500">
-                        This Cambridge revision module is fully proofread and up to date with Notion.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Tab 3: WYSIWYG Editor Mode */}
-              {activeTab === "edit" && (
-                <div className="flex flex-col flex-1">
-
-                  {/* Toolbar */}
-                  <div className="p-3 bg-gray-100 border-b border-gray-200 flex flex-wrap items-center gap-1.5 text-gray-700">
-                    <button
-                      onClick={() => execFormat("bold")}
-                      className="p-1.5 hover:bg-gray-200 rounded text-gray-700"
-                      title="Bold"
-                    >
-                      <Bold size={15} />
-                    </button>
-                    <button
-                      onClick={() => execFormat("italic")}
-                      className="p-1.5 hover:bg-gray-200 rounded text-gray-700"
-                      title="Italic"
-                    >
-                      <Italic size={15} />
-                    </button>
-                    <button
-                      onClick={() => execFormat("underline")}
-                      className="p-1.5 hover:bg-gray-200 rounded text-gray-700"
-                      title="Underline"
-                    >
-                      <UnderlineIcon size={15} />
-                    </button>
-                    <button
-                      onClick={() => execFormat("strikeThrough")}
-                      className="p-1.5 hover:bg-gray-200 rounded text-gray-700"
-                      title="Strikethrough"
-                    >
-                      <Strikethrough size={15} />
-                    </button>
-
-                    <div className="h-4 w-px bg-gray-300 mx-1" />
-
-                    <button
-                      onClick={() => execFormat("insertUnorderedList")}
-                      className="p-1.5 hover:bg-gray-200 rounded text-gray-700"
-                      title="Bullet List"
-                    >
-                      <List size={15} />
-                    </button>
-                    <button
-                      onClick={() => execFormat("insertOrderedList")}
-                      className="p-1.5 hover:bg-gray-200 rounded text-gray-700"
-                      title="Numbered List"
-                    >
-                      <ListOrdered size={15} />
-                    </button>
-
-                    <div className="h-4 w-px bg-gray-300 mx-1" />
-
-                    <button
-                      onClick={insertExaminerInsight}
-                      className="px-2.5 py-1 bg-[#0056D2] hover:bg-[#00419E] text-white text-xs font-bold rounded flex items-center gap-1 ml-auto"
-                    >
-                      <Lightbulb size={13} />
-                      <span>+ Examiner Insight Box</span>
-                    </button>
-                  </div>
-
-                  {/* Editable Content Area */}
-                  <div className="p-6 sm:p-8 flex-1 min-h-[400px] max-h-[550px] overflow-y-auto">
-                    <div
-                      ref={editorRef}
-                      contentEditable
-                      suppressContentEditableWarning
-                      className="prose prose-blue max-w-none text-gray-800 text-sm leading-relaxed outline-none min-h-[350px] focus:ring-0"
-                      dangerouslySetInnerHTML={{ __html: editorContent }}
-                    />
-                  </div>
-
-                  {/* Save Footer */}
-                  <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
-                    <span className="text-xs text-gray-500">
-                      Changes will be saved directly to the revision dataset.
-                    </span>
-                    <button
-                      onClick={handleSaveEditor}
-                      className="px-5 py-2 bg-[#0056D2] hover:bg-[#00419E] text-white text-xs font-bold rounded shadow-xs flex items-center gap-2"
-                    >
-                      <FileCheck size={15} />
-                      <span>Save Note Updates</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
             </div>
-          </div>
-        ) : (
-          <div className="bg-white border border-gray-200 rounded-xl p-12 text-center text-sm text-gray-500">
-            No syllabus modules found for this subject yet.
-          </div>
-        )}
 
-      </main>
-    </div>
+            {activeTab === "read" && (
+              <div className="border border-t-0 border-[#d9d4c4] bg-white p-[clamp(20px,2.4vw,40px)]">
+                <div className="prose prose-blue max-w-[72ch] text-[15px] leading-relaxed text-[#111]" dangerouslySetInnerHTML={{ __html: currentDoc.publishedHtml }} />
+              </div>
+            )}
+
+            {activeTab === "compare" && (
+              <div className="border border-t-0 border-[#d9d4c4] bg-[#faf8f1] p-[clamp(16px,2vw,32px)]">
+                {currentDoc.pendingDraft ? (
+                  <>
+                    <p className={lbl}>Draft from {currentDoc.pendingDraft.author}, {currentDoc.pendingDraft.authorSchool}</p>
+                    <p className="mt-1 max-w-[70ch] text-[17px] font-bold leading-snug">&ldquo;{currentDoc.pendingDraft.summary}&rdquo;</p>
+                    <div className="mt-5 grid gap-5 md:grid-cols-2">
+                      <div className="border border-[#d9d4c4] bg-white p-5">
+                        <p className={`${lbl} border-b border-[#d9d4c4] pb-2`}>Live now</p>
+                        <div className="prose prose-sm mt-3 text-[#111]" dangerouslySetInnerHTML={{ __html: currentDoc.publishedHtml }} />
+                      </div>
+                      <div className="border-2 border-[#1c3bff] bg-white p-5">
+                        <p className={`${lbl} border-b border-[#d9d4c4] pb-2 !text-[#1c3bff]`}>Proposed draft</p>
+                        <div className="prose prose-sm mt-3 text-[#111]" dangerouslySetInnerHTML={{ __html: currentDoc.draftHtml || currentDoc.publishedHtml }} />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="py-10 text-center text-[#4a4a44]">No pending draft. This note is proofread.</p>
+                )}
+              </div>
+            )}
+
+            {activeTab === "edit" && currentDoc && (
+              <NoteEditor key={currentDoc.id} docId={currentDoc.id} fallbackHtml={currentDoc.draftHtml || currentDoc.publishedHtml} onToast={showToast} onDirtyChange={(d) => { dirtyRef.current = d; }} />
+            )}
+
+            <nav aria-label="Previous and next note" className="mt-4 flex items-start justify-between gap-4 border-t border-[#d9d4c4] pt-3 text-sm">
+              {prevDoc ? <button onClick={() => handleSelectDoc(prevDoc)} className="min-w-0 text-left font-bold hover:text-[#1c3bff]"><span className="block text-[11px] uppercase tracking-wide text-[#8d8978]">← Previous</span><span className="block truncate">{prevDoc.title}</span></button> : <span />}
+              {nextDoc ? <button onClick={() => handleSelectDoc(nextDoc)} className="min-w-0 text-right font-bold hover:text-[#1c3bff]"><span className="block text-[11px] uppercase tracking-wide text-[#8d8978]">Next →</span><span className="block truncate">{nextDoc.title}</span></button> : <span />}
+            </nav>
+          </section>
+        </div>
+      ) : (
+        <p className="py-10 text-[#4a4a44]">No notes in this subject yet.</p>
+      )}
+    </EditorShell>
   );
 }

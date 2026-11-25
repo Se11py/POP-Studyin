@@ -10,6 +10,8 @@ export default defineSchema({
     school: v.optional(v.string()),
     subjects: v.optional(v.array(v.string())),
     instagram: v.optional(v.string()),
+    /** First name and surname, collected only from students who want to contribute. Never shown to other students. */
+    fullName: v.optional(v.string()),
     wantsToContribute: v.optional(v.boolean()),
     onboardingCompleted: v.optional(v.boolean()),
     /** Email when someone replies to your question. On unless the student turns it off. */
@@ -30,6 +32,18 @@ export default defineSchema({
     /** YYYY-MM-DD, entered by the student */
     examDate: v.string(),
   }).index("by_clerkId", ["clerkId"]),
+
+  /** Built-in classes the team has hidden from /classes, by courseKey. */
+  hiddenClasses: defineTable({ key: v.string() }).index("by_key", ["key"]),
+
+  /** Classes the team added from the dashboard. They list on /classes as plain rows until content exists. */
+  customClasses: defineTable({
+    name: v.string(),
+    code: v.string(),
+    level: v.string(),
+    group: v.string(),
+    meta: v.optional(v.string()),
+  }),
 
   contributorApplications: defineTable({
     clerkId: v.string(),
@@ -104,4 +118,26 @@ export default defineSchema({
   .index("by_lesson", ["classId", "lessonId"])
   .index("by_parent", ["parentId"])
   .index("by_author", ["authorClerkId"]),
+
+  /** One saved draft per note. The published text still comes from the notes; this is what contributors have saved on top. */
+  noteDrafts: defineTable({
+    docId: v.string(),
+    html: v.string(),
+    authorClerkId: v.string(),
+    authorName: v.string(),
+    updatedAt: v.number(),
+  }).index("by_doc", ["docId"]),
+
+  /** Comments and suggested rewrites anchored to a quoted passage of a note. */
+  noteComments: defineTable({
+    docId: v.string(),
+    kind: v.union(v.literal("comment"), v.literal("suggestion")),
+    quote: v.string(),
+    /** For suggestions: the text that should replace the quote. */
+    replacement: v.optional(v.string()),
+    body: v.string(),
+    authorClerkId: v.string(),
+    authorName: v.string(),
+    status: v.union(v.literal("open"), v.literal("resolved"), v.literal("accepted")),
+  }).index("by_doc", ["docId"]),
 });

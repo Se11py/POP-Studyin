@@ -8,12 +8,15 @@
  * @module
  */
 
+import type * as admin from "../admin.js";
 import type * as applications from "../applications.js";
+import type * as catalog from "../catalog.js";
 import type * as crons from "../crons.js";
 import type * as discussions from "../discussions.js";
 import type * as emailTemplates from "../emailTemplates.js";
 import type * as emails from "../emails.js";
 import type * as exams from "../exams.js";
+import type * as notes from "../notes.js";
 import type * as plans from "../plans.js";
 import type * as users from "../users.js";
 
@@ -24,12 +27,15 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  admin: typeof admin;
   applications: typeof applications;
+  catalog: typeof catalog;
   crons: typeof crons;
   discussions: typeof discussions;
   emailTemplates: typeof emailTemplates;
   emails: typeof emails;
   exams: typeof exams;
+  notes: typeof notes;
   plans: typeof plans;
   users: typeof users;
 }>;

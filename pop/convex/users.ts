@@ -8,6 +8,7 @@ const profileFields = {
   school: v.string(),
   subjects: v.array(v.string()),
   instagram: v.string(),
+  fullName: v.optional(v.string()),
   wantsToContribute: v.boolean(),
   onboardingCompleted: v.boolean(),
 };
@@ -36,11 +37,22 @@ export const saveProfile = mutation({
       .withIndex("by_clerkId", (query) => query.eq("clerkId", identity.subject))
       .unique();
 
+    // Contributors give a first name and a surname
+    let fullName = args.fullName?.trim().replace(/\s+/g, " ");
+    if (args.wantsToContribute) {
+      if (!fullName || fullName.length > 80 || fullName.split(" ").length < 2) {
+        throw new Error("Contributors need to give their first name and surname.");
+      }
+    } else if (!fullName) {
+      fullName = existingUser?.fullName;
+    }
+
     const profile = {
       clerkId: identity.subject,
       email: identity.email,
       name: identity.name,
       ...args,
+      fullName,
     };
 
     const userId = existingUser ? existingUser._id : await ctx.db.insert("users", profile);

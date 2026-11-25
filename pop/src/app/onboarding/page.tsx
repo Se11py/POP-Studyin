@@ -22,6 +22,7 @@ export default function OnboardingPage() {
   const [school, setSchool] = useState("");
   const [customSchool, setCustomSchool] = useState("");
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
+  const [fullName, setFullName] = useState("");
   const [instagram, setInstagram] = useState("");
   const [wantsToContribute, setWantsToContribute] = useState<boolean | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -42,6 +43,11 @@ export default function OnboardingPage() {
       setError("Please tell us which school you attend.");
       return;
     }
+    const normalizedName = fullName.trim().replace(/\s+/g, " ");
+    if (wantsToContribute && normalizedName.split(" ").length < 2) {
+      setError("Contributors need to give both their first name and surname.");
+      return;
+    }
     const normalizedInstagram = instagram.trim().replace(/^@/, "");
     if (wantsToContribute && !normalizedInstagram) {
       setError("Please provide your Instagram username if you'd like to become a contributor.");
@@ -57,6 +63,7 @@ export default function OnboardingPage() {
         school: showCustomSchool ? customSchool.trim() : school,
         subjects: selectedSubjects,
         instagram: normalizedInstagram,
+        ...(wantsToContribute ? { fullName: normalizedName } : {}),
         wantsToContribute,
       };
       await user.update({ unsafeMetadata: { ...user.unsafeMetadata, ...profile } });
@@ -105,6 +112,9 @@ export default function OnboardingPage() {
 
             <fieldset><legend className="mb-3 text-sm font-bold text-gray-900">Which subjects are you interested in? <span className="text-blue-700">*</span></legend><div className="grid gap-2 sm:grid-cols-2">{subjects.map((subject) => { const selected = selectedSubjects.includes(subject); return <button type="button" key={subject} onClick={() => toggleSubject(subject)} className={`flex items-center justify-between rounded border px-4 py-3 text-left text-sm font-bold transition-colors ${selected ? "border-blue-700 bg-blue-50 text-blue-800" : "border-gray-200 bg-white text-gray-600 hover:border-blue-200 hover:text-blue-700"}`}><span>{subject}</span>{selected && <Check className="h-4 w-4" />}</button>; })}</div></fieldset>
 
+            {wantsToContribute === true && (
+              <label className="block space-y-2"><span className="text-sm font-bold text-gray-900">Your full name <span className="text-blue-700">*</span></span><input required autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={80} placeholder="First name and surname" className="w-full rounded border border-gray-300 px-4 py-3 text-sm outline-none transition-colors placeholder:text-gray-400 focus:border-blue-700" /><span className="block text-xs text-gray-500">Only the POP team sees this, so we know who is writing the notes. It is not shown to other students.</span></label>
+            )}
             <label className="block space-y-2"><span className="flex items-center gap-2 text-sm font-bold text-gray-900"><AtSign className="h-4 w-4 text-rose-500" /> Instagram <span className={`font-normal ${wantsToContribute ? "text-blue-700" : "text-gray-400"}`}>{wantsToContribute ? "(required for contributors)" : "(optional)"}</span></span><div className="flex items-center rounded border border-gray-300 px-4 focus-within:border-blue-700"><span className="text-sm text-gray-400">@</span><input required={wantsToContribute === true} value={instagram} onChange={(event) => setInstagram(event.target.value)} placeholder="yourusername" className="w-full border-0 px-2 py-3 text-sm outline-none placeholder:text-gray-400" /></div></label>
 
             <fieldset><legend className="mb-3 text-sm font-bold text-gray-900">Would you like to become a contributor? <span className="text-blue-700">*</span></legend><div className="grid gap-3 sm:grid-cols-2">{[{ value: true, label: "Yes, I’d love to help", detail: "Share notes, flashcards, or interactives." }, { value: false, label: "Maybe later", detail: "You can change this anytime." }].map((option) => <button type="button" key={option.label} onClick={() => setWantsToContribute(option.value)} className={`rounded border p-4 text-left transition-colors ${wantsToContribute === option.value ? "border-blue-700 bg-blue-50" : "border-gray-200 hover:border-blue-200"}`}><span className="block text-sm font-bold text-gray-900">{option.label}</span><span className="mt-1 block text-xs text-gray-500">{option.detail}</span></button>)}</div></fieldset>

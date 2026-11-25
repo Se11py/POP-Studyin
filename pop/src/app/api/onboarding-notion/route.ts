@@ -44,7 +44,8 @@ export async function POST() {
 
     const meta = (user.unsafeMetadata ?? {}) as Record<string, unknown>;
     const email = user.primaryEmailAddress?.emailAddress ?? null;
-    const name = [user.firstName, user.lastName].filter(Boolean).join(" ") || email || "Unnamed";
+    const given = typeof meta.fullName === "string" ? meta.fullName.trim() : "";
+    const name = given || [user.firstName, user.lastName].filter(Boolean).join(" ") || email || "Unnamed";
 
     const properties: Record<string, unknown> = {
       Name: { title: [{ type: "text", text: { content: name } }] },

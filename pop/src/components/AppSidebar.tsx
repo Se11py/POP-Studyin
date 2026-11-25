@@ -13,12 +13,12 @@ const navItems = [
   { label: "Dashboard", href: "/dashboard" },
   { label: "Study plan", href: "/plan" },
   { label: "Classes", href: "/classes" },
-  { label: "Past papers", href: "/classes" },
   { label: "Mocks", href: "/classes" },
   { label: "Flashcards", href: "/flashcards" },
   { label: "Interactives", href: "/interactives" },
   { label: "POP Arena", href: "/arena" },
   { label: "Dictionary", href: "/dictionary" },
+  { label: "Resource library", href: "/resources" },
   { label: "Discussion", href: "/discussion" },
   { label: "Contribute", href: "/contribute" },
 ];
@@ -64,14 +64,14 @@ export default function AppSidebar() {
           <Logo variant="white" className="h-[clamp(52px,5vw,80px)] w-auto" priority />
         </Link>
 
-        <nav className="mt-6 flex gap-x-5 gap-y-1 overflow-x-auto md:mt-[clamp(18px,4vh,56px)] md:flex-col md:gap-y-[clamp(0px,0.5vh,6px)] md:overflow-visible">
+        <nav className="mt-6 flex gap-x-5 gap-y-1 overflow-x-auto md:mt-[clamp(18px,4vh,56px)] md:flex-col md:gap-y-0 md:overflow-visible">
           {navItems.map((item, i) => {
             const active = i === activeIndex;
             return (
               <Link
                 key={item.label}
                 href={item.href}
-                className={`whitespace-nowrap py-[clamp(2px,0.55vh,6px)] text-[clamp(14px,1.2vw,19px)] transition-colors ${
+                className={`whitespace-nowrap py-[clamp(1px,0.3vh,6px)] text-[clamp(14px,1.2vw,19px)] transition-colors ${
                   active ? (cat ? "font-bold text-[#f4a15a]" : "font-bold text-white") : cat ? "text-[#f1dcc0] hover:text-white" : "text-white/70 hover:text-white"
                 }`}
               >
@@ -97,7 +97,7 @@ export default function AppSidebar() {
               <polygon points="64,88 96,88 90,108 70,108" fill="#fff1dc" />
               <polygon points="72,86 88,86 80,94" fill="#f09a9a" />
             </svg>
-            <span className="mt-2 whitespace-nowrap text-[clamp(72px,min(12vw,15vh),240px)] font-bold leading-[0.85] tracking-[-0.06em] text-[#f4a15a]">{days}</span>
+            <span className="mt-2 whitespace-nowrap text-[clamp(72px,min(12vw,10.5vh),240px)] font-bold leading-[0.85] tracking-[-0.06em] text-[#f4a15a]">{days}</span>
           </div>
         ) : (
         <div className="relative mx-auto flex aspect-square w-[min(100%,27vh)] max-w-[360px] items-center justify-center">
@@ -107,13 +107,13 @@ export default function AppSidebar() {
             <circle cx="150" cy="298" r="7" fill="#fff" />
           </svg>
           <span className="absolute -bottom-1 left-1/2 ml-4 translate-y-[18px] text-[11px] font-bold tracking-wide">TODAY</span>
-          <span className="relative whitespace-nowrap text-[clamp(72px,min(12vw,15vh),240px)] font-bold leading-[0.8] tracking-[-0.06em]">
+          <span className="relative whitespace-nowrap text-[clamp(72px,min(12vw,10.5vh),240px)] font-bold leading-[0.8] tracking-[-0.06em]">
             {days}
           </span>
         </div>
         )}
 
-        <p className="mt-[clamp(24px,5vh,40px)] text-[clamp(13px,1.2vw,17px)] leading-snug">
+        <p className="mt-[clamp(16px,3vh,40px)] text-[clamp(13px,1.2vw,17px)] leading-snug">
           {cat ? "naps" : "days"} until the May/June 2027 papers. Eight classes are open, each built on the exact syllabus.
         </p>
         <p className="mt-[clamp(10px,2vh,20px)] text-[11px] font-bold tracking-wide text-white/70">IGCSE &nbsp;·&nbsp; A-LEVEL &nbsp;·&nbsp; CAMBRIDGE</p>

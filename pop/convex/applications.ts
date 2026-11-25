@@ -21,9 +21,10 @@ export const submit = mutation({
     const existing = await ctx.db.query("contributorApplications").withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject)).first();
     if (existing && Date.now() - existing._creationTime < 24 * 3600_000) throw new Error("You've already applied. We'll be in touch.");
 
+    const user = await ctx.db.query("users").withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject)).unique();
     const record = {
       clerkId: identity.subject,
-      name: identity.name?.trim() || "Student",
+      name: user?.fullName || identity.name?.trim() || "Student",
       email: identity.email,
       ...args,
       why: args.why.trim(),

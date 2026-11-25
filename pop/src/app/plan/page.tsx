@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useMutation, useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import PageShell from "@/components/PageShell";
 import { useDoneTopics } from "@/hooks/useDoneTopics";
@@ -84,12 +84,21 @@ function Setup({ initial, onDone }: { initial?: { classId: string; tier?: string
 }
 
 export default function PlanPage() {
+  const { isLoading: authLoading, isAuthenticated } = useConvexAuth();
   const plan = useQuery(api.plans.mine);
   const remove = useMutation(api.plans.remove);
   const [editing, setEditing] = useState(false);
   const { done, toggle } = useDoneTopics(plan?.classId);
 
-  if (plan === undefined) return <PageShell eyebrow="Study plan" title="Your plan."><p className="py-10 text-[#4a4a44]">Loading…</p></PageShell>;
+  if (!authLoading && !isAuthenticated) {
+    return (
+      <PageShell eyebrow="Study plan" title="Sign in to save a plan.">
+        <p className="max-w-[56ch] py-6 text-[#4a4a44]">We couldn&apos;t connect your account to the database, so a plan can&apos;t be saved right now. Sign out and back in, then try again. If it keeps happening, tell us on the discussion board.</p>
+      </PageShell>
+    );
+  }
+
+  if (plan === undefined || authLoading) return <PageShell eyebrow="Study plan" title="Your plan."><p className="py-10 text-[#4a4a44]">Loading…</p></PageShell>;
 
   if (!plan || editing) {
     return (
