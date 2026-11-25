@@ -17,6 +17,41 @@ interface Result {
   handwrittenOrScanned: boolean;
 }
 
+const MAX_PAGES_SENT = 3;
+const MAX_EDGE = 1100;
+
+// Render a few evenly spaced pages to JPEG in the browser, so only small images (not the whole PDF) are sent.
+async function samplePages(file: File): Promise<Blob[]> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const doc = await task.promise;
+  try {
+    const n = doc.numPages;
+    const count = Math.min(MAX_PAGES_SENT, n);
+    const wanted = count === 1 ? [1] : Array.from({ length: count }, (_, i) => Math.round(1 + (i * (n - 1)) / (count - 1)));
+    const out: Blob[] = [];
+    for (const num of [...new Set(wanted)]) {
+      const page = await doc.getPage(num);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: MAX_EDGE / Math.max(base.width, base.height) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no canvas");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, canvas, viewport }).promise;
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.82));
+      if (blob) out.push(blob);
+    }
+    return out;
+  } finally {
+    void task.destroy();
+  }
+}
+
 const label = "text-[11px] font-bold uppercase tracking-wide text-[#8d8978]";
 const h2 = "border-b-2 border-[#111] pb-1.5 text-[11px] font-bold uppercase tracking-wide text-[#1c3bff]";
 
@@ -39,8 +74,16 @@ export default function ImportNotesPage() {
     if (!file || busy) return;
     setBusy(true); setError(""); setResult(null); setConfirmed(null);
     try {
+      let pages: Blob[];
+      try {
+        pages = await samplePages(file);
+      } catch {
+        setError("We couldn't open that PDF. It may be password-protected or damaged.");
+        return;
+      }
+      if (pages.length === 0) { setError("That PDF has no pages we can read."); return; }
       const body = new FormData();
-      body.append("file", file);
+      pages.forEach((b, i) => body.append("page", b, `page-${i + 1}.jpg`));
       const res = await fetch("/api/notes/identify", { method: "POST", body });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) setError(data.error || "Something went wrong. Try again.");
@@ -57,7 +100,7 @@ export default function ImportNotesPage() {
   return (
     <EditorShell crumbs={[{ label: "Import notes" }]}>
       <h1 className="mt-6 text-[clamp(34px,4vw,60px)] font-bold leading-[0.95] tracking-[-0.04em]">Import notes from a PDF</h1>
-      <p className="mt-2 max-w-[62ch] text-[clamp(14px,1.1vw,17px)] text-[#4a4a44]">Step 1 of 3: we read your PDF and work out which topic it covers. Next we will turn it into editable text and pull out the images. Nothing is saved or published yet.</p>
+      <p className="mt-2 max-w-[62ch] text-[clamp(14px,1.1vw,17px)] text-[#4a4a44]">Step 1 of 3: we look at a few pages of your PDF and work out which topic it covers. Next we will turn it into editable text and pull out the images. Nothing is saved or published yet.</p>
 
       <section className="mt-8 max-w-[760px]" aria-labelledby="up-h">
         <h2 id="up-h" className={h2}>Your PDF</h2>
@@ -68,7 +111,7 @@ export default function ImportNotesPage() {
           </label>
           {file && <span className="text-sm text-[#4a4a44]">{file.name} · {(file.size / 1048576).toFixed(1)} MB</span>}
         </div>
-        <p className="mt-2 text-xs text-[#8d8978]">Up to 10 MB and 100 pages. Typed or scanned handwriting both work. The PDF is sent to our AI provider to read it and is not stored.</p>
+        <p className="mt-2 text-xs text-[#8d8978]">Up to 10 MB. Typed notes and handwritten scans both work. Only images of up to 3 pages are sent to our AI provider to read them, and nothing is stored.</p>
         <button onClick={identify} disabled={!file || busy} className="mt-5 inline-flex h-11 items-center bg-[#111] px-7 text-sm font-bold text-white hover:bg-[#1c3bff] disabled:cursor-not-allowed disabled:opacity-40">
           {busy ? "Reading your notes…" : "Find the topic"}
         </button>
