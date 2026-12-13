@@ -128,6 +128,28 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_doc", ["docId"]),
 
+  /**
+   * Notes converted from an uploaded PDF: a standalone test draft, private to the author and not
+   * linked to any revision note. `doc` is the editor document (Tiptap JSON) and `imageIds` the
+   * diagram images it uses. `blocks` is the older flat format, kept so early test drafts still open.
+   */
+  noteImports: defineTable({
+    authorClerkId: v.string(),
+    authorName: v.string(),
+    topicId: v.string(),
+    topicName: v.string(),
+    title: v.string(),
+    doc: v.optional(v.string()),
+    imageIds: v.optional(v.array(v.id("_storage"))),
+    blocks: v.optional(v.array(v.object({
+      kind: v.union(v.literal("heading"), v.literal("paragraph"), v.literal("bullet"), v.literal("diagram")),
+      text: v.optional(v.string()),
+      storageId: v.optional(v.id("_storage")),
+    }))),
+    createdAt: v.number(),
+    updatedAt: v.optional(v.number()),
+  }).index("by_author", ["authorClerkId"]),
+
   /** Comments and suggested rewrites anchored to a quoted passage of a note. */
   noteComments: defineTable({
     docId: v.string(),

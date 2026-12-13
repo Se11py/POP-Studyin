@@ -2,6 +2,8 @@
 
 import { useRef, useState } from "react";
 import EditorShell from "../EditorShell";
+import { openPdf, toBlob } from "./pdf";
+import Convert from "./Convert";
 
 interface Result {
   isStudyNotes: boolean;
@@ -22,33 +24,19 @@ const MAX_EDGE = 1100;
 
 // Render a few evenly spaced pages to JPEG in the browser, so only small images (not the whole PDF) are sent.
 async function samplePages(file: File): Promise<Blob[]> {
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
-  const doc = await task.promise;
+  const pdf = await openPdf(file);
   try {
-    const n = doc.numPages;
+    const n = pdf.numPages;
     const count = Math.min(MAX_PAGES_SENT, n);
     const wanted = count === 1 ? [1] : Array.from({ length: count }, (_, i) => Math.round(1 + (i * (n - 1)) / (count - 1)));
     const out: Blob[] = [];
     for (const num of [...new Set(wanted)]) {
-      const page = await doc.getPage(num);
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: MAX_EDGE / Math.max(base.width, base.height) });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("no canvas");
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, canvas, viewport }).promise;
-      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.82));
+      const blob = await toBlob(await pdf.render(num, MAX_EDGE));
       if (blob) out.push(blob);
     }
     return out;
   } finally {
-    void task.destroy();
+    pdf.destroy();
   }
 }
 
@@ -100,7 +88,7 @@ export default function ImportNotesPage() {
   return (
     <EditorShell crumbs={[{ label: "Import notes" }]}>
       <h1 className="mt-6 text-[clamp(34px,4vw,60px)] font-bold leading-[0.95] tracking-[-0.04em]">Import notes from a PDF</h1>
-      <p className="mt-2 max-w-[62ch] text-[clamp(14px,1.1vw,17px)] text-[#4a4a44]">Step 1 of 3: we look at a few pages of your PDF and work out which topic it covers. Next we will turn it into editable text and pull out the images. Nothing is saved or published yet.</p>
+      <p className="mt-2 max-w-[62ch] text-[clamp(14px,1.1vw,17px)] text-[#4a4a44]">First we look at a few pages and work out which topic your notes cover. You confirm it, then we turn up to 20 pages into editable text and cut out the diagrams. You review everything before it is saved, and nothing is published.</p>
 
       <section className="mt-8 max-w-[760px]" aria-labelledby="up-h">
         <h2 id="up-h" className={h2}>Your PDF</h2>
@@ -111,7 +99,7 @@ export default function ImportNotesPage() {
           </label>
           {file && <span className="text-sm text-[#4a4a44]">{file.name} · {(file.size / 1048576).toFixed(1)} MB</span>}
         </div>
-        <p className="mt-2 text-xs text-[#8d8978]">Up to 10 MB. Typed notes and handwritten scans both work. Only images of up to 3 pages are sent to our AI provider to read them, and nothing is stored.</p>
+        <p className="mt-2 text-xs text-[#8d8978]">Up to 10 MB. Typed notes and handwritten scans both work. Page images are sent to our AI provider to read them (3 pages to find the topic, up to 20 to convert). They are not kept by us unless you save the draft.</p>
         <button onClick={identify} disabled={!file || busy} className="mt-5 inline-flex h-11 items-center bg-[#111] px-7 text-sm font-bold text-white hover:bg-[#1c3bff] disabled:cursor-not-allowed disabled:opacity-40">
           {busy ? "Reading your notes…" : "Find the topic"}
         </button>
@@ -149,7 +137,7 @@ export default function ImportNotesPage() {
               )}
 
               <div className="mt-6" role="group" aria-label="Confirm the topic">
-                <p className={label}>{result.confident ? "Is that right?" : "Pick the right topic"}</p>
+                <p className={label}>{result.matched || result.alternatives.length ? (result.confident ? "Is that right?" : "Pick the right topic") : "No matching POP topic yet. Continue to convert your notes anyway."}</p>
                 <div className="mt-2 flex flex-wrap gap-3">
                   {result.matched && (
                     <button aria-pressed={confirmed === result.matched.id} onClick={() => setConfirmed(result.matched!.id)}
@@ -165,18 +153,23 @@ export default function ImportNotesPage() {
                   ))}
                   <button aria-pressed={confirmed === "none"} onClick={() => setConfirmed("none")}
                     className={`h-10 border-2 border-[#111] px-4 text-sm font-bold ${confirmed === "none" ? "bg-[#111] text-white" : "hover:bg-[#ece8da]"}`}>
-                    None of these
+                    {result.matched || result.alternatives.length ? "None of these" : `Continue with “${result.topicName || "this topic"}”`}
                   </button>
                 </div>
-                {confirmed && (
-                  <p className="mt-4 text-sm text-[#4a4a44]">
-                    {confirmed === "none" ? "Noted. We'll ask you to name the topic once the next step exists." : "Topic confirmed."} The text and image extraction step isn&apos;t built yet, so this is as far as it goes for now.
-                  </p>
-                )}
               </div>
             </div>
           )}
         </section>
+      )}
+
+      {/* Full width: the note editor sits next to the original pages. Keyed so a new file or topic starts fresh. */}
+      {result?.isStudyNotes && confirmed && file && (
+        <Convert
+          key={`${file.name}-${file.size}-${confirmed}`}
+          file={file}
+          topicId={confirmed === "none" ? "none" : confirmed}
+          topicName={confirmed === "none" ? result.topicName : ([result.matched, ...result.alternatives.map((a) => a.topic)].find((t) => t?.id === confirmed)?.name ?? result.topicName)}
+        />
       )}
     </EditorShell>
   );
